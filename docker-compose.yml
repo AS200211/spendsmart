@@ -1,0 +1,184 @@
+version: '3.9'
+
+networks:
+  spendsmart-network:
+    driver: bridge
+
+volumes:
+  auth_pg_data:
+  card_pg_data:
+  txn_pg_data:
+  expense_pg_data:
+  notify_pg_data:
+  redis_data:
+  zookeeper_data:
+  kafka_data:
+
+services:
+
+  # ── PostgreSQL databases — one per service ──────────────
+
+  auth-db:
+    image: postgres:15-alpine
+    container_name: auth-db
+    environment:
+      POSTGRES_DB: auth_db
+      POSTGRES_USER: auth_user
+      POSTGRES_PASSWORD: auth_pass
+    volumes:
+      - auth_pg_data:/var/lib/postgresql/data
+    ports:
+      - '5433:5432'
+    networks:
+      - spendsmart-network
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U auth_user -d auth_db']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  card-db:
+    image: postgres:15-alpine
+    container_name: card-db
+    environment:
+      POSTGRES_DB: card_db
+      POSTGRES_USER: card_user
+      POSTGRES_PASSWORD: card_pass
+    volumes:
+      - card_pg_data:/var/lib/postgresql/data
+    ports:
+      - '5434:5432'
+    networks:
+      - spendsmart-network
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U card_user -d card_db']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  txn-db:
+    image: postgres:15-alpine
+    container_name: txn-db
+    environment:
+      POSTGRES_DB: txn_db
+      POSTGRES_USER: txn_user
+      POSTGRES_PASSWORD: txn_pass
+    volumes:
+      - txn_pg_data:/var/lib/postgresql/data
+    ports:
+      - '5435:5432'
+    networks:
+      - spendsmart-network
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U txn_user -d txn_db']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  expense-db:
+    image: postgres:15-alpine
+    container_name: expense-db
+    environment:
+      POSTGRES_DB: expense_db
+      POSTGRES_USER: expense_user
+      POSTGRES_PASSWORD: expense_pass
+    volumes:
+      - expense_pg_data:/var/lib/postgresql/data
+    ports:
+      - '5436:5432'
+    networks:
+      - spendsmart-network
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U expense_user -d expense_db']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  notify-db:
+    image: postgres:15-alpine
+    container_name: notify-db
+    environment:
+      POSTGRES_DB: notify_db
+      POSTGRES_USER: notify_user
+      POSTGRES_PASSWORD: notify_pass
+    volumes:
+      - notify_pg_data:/var/lib/postgresql/data
+    ports:
+      - '5437:5432'
+    networks:
+      - spendsmart-network
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U notify_user -d notify_db']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ────────────────────────────────────────────────
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - '6379:6379'
+    networks:
+      - spendsmart-network
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Kafka + Zookeeper ─────────────────────────────────────
+  # Using Confluent images — native ARM64 support on Apple Silicon
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    platform: linux/amd64   # Confluent 7.5 — use this for stability on M-series
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+    networks:
+      - spendsmart-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    platform: linux/amd64   # Same as zookeeper
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+      KAFKA_JVM_PERFORMANCE_OPTS: '-XX:+UseContainerSupport'
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    ports:
+      - '9092:9092'
+    networks:
+      - spendsmart-network
+
+  # ── Nginx API Gateway ─────────────────────────────────────
+
+  nginx:
+    image: nginx:alpine
+    container_name: nginx
+    ports:
+      - '80:80'
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - spendsmart-network
+
+  # NOTE: auth-service, card-service etc. will be added
+  # to this file as you build each service (Days 2–5)
